@@ -65,14 +65,15 @@ ENV NO_UPDATE_NOTIFIER=1
 # Runtime extras (BOBNET_NPM_EXTRAS) land here and win over baked versions.
 ENV PATH=/opt/npm-extras/bin:$PATH
 
-# Lavish must bind 0.0.0.0 to cross the container boundary, but the port is
-# published on host loopback only, so printed links should say localhost.
-ENV LAVISH_AXI_HOST=0.0.0.0
+# Lavish: the entrypoint binds it to the container's address (it treats
+# 0.0.0.0 as loopback-only). The port is published on host loopback under the
+# same number (LAVISH_AXI_PORT, from bin/bobnet), so localhost links just work.
 ENV LAVISH_AXI_LINK_HOST=localhost
-ENV LAVISH_AXI_PORT=4387
 ENV LAVISH_AXI_NO_OPEN=1
+# Per container: concurrent sessions would otherwise share one state.json in
+# the bobnet-home volume, and a Lavish server dies with its container anyway.
+ENV LAVISH_AXI_STATE_DIR=/tmp/lavish-axi
 
-EXPOSE 4387
 WORKDIR /work
 ENTRYPOINT ["entrypoint"]
 CMD ["bash"]

@@ -55,14 +55,16 @@ services:
       TERM: xterm-256color
       HERDR_SOCKET_PATH: /tmp/bobnet-herdr.sock
       BOBNET_NPM_EXTRAS: ${BOBNET_NPM_EXTRAS:-}
+      LAVISH_AXI_PORT: ${LAVISH_PORT:-4387}
       # Empty values are unset by the entrypoint.
       GIT_AUTHOR_NAME: ${GIT_BOT_NAME:-}
       GIT_COMMITTER_NAME: ${GIT_BOT_NAME:-}
       GIT_AUTHOR_EMAIL: ${GIT_BOT_EMAIL:-}
       GIT_COMMITTER_EMAIL: ${GIT_BOT_EMAIL:-}
-    # Empty LAVISH_PORT lets Docker pick a free loopback port per project.
+    # Same port number inside and out, so Lavish's printed links work on the
+    # host. bin/bobnet picks a free one per session, starting at 4387.
     ports:
-      - "127.0.0.1:${LAVISH_PORT:-}:4387"
+      - "127.0.0.1:${LAVISH_PORT:-4387}:${LAVISH_PORT:-4387}"
     volumes:
       - ${WORKSPACE:?run through bin/bobnet, or set WORKSPACE}:/work
       - home:/home/bobnet

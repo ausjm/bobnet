@@ -9,6 +9,11 @@ for k in GIT_AUTHOR_NAME GIT_COMMITTER_NAME GIT_AUTHOR_EMAIL GIT_COMMITTER_EMAIL
   eval "[ -n \"\${$k:-}\" ] || unset $k"
 done
 
+# Lavish treats wildcard hosts as loopback-only, which Docker's port forwarding
+# can't reach; a concrete address makes it listen there plus loopback.
+LAVISH_AXI_HOST="$(hostname -i | cut -d' ' -f1)"
+export LAVISH_AXI_HOST
+
 merge_json() {
   src="$1"; dst="$2"
   [ -f "$src" ] || return 0
@@ -48,10 +53,8 @@ if [ -d "$HOME/.agents/skills" ]; then
   ln -sfnT "$HOME/.agents/skills" "$HOME/.pi/agent/skills"
 fi
 merge_json "$HARNESS/claude/settings.json" "$HOME/.claude/settings.json"
-merge_json "$HARNESS/ccstatusline/settings.json" "$HOME/.config/ccstatusline/settings.json"
 merge_json "$HARNESS/pi/settings.json" "$HOME/.pi/agent/settings.json"
 merge_json "$HARNESS/pi/models.json" "$HOME/.pi/agent/models.json"
-merge_json "$HARNESS/opencode/opencode.json" "$HOME/.config/opencode/opencode.json"
 
 # Register pi-herdr with Pi if it is installed, baked or as an extra.
 settings="$HOME/.pi/agent/settings.json"

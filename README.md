@@ -75,8 +75,8 @@ To start over: `docker volume rm bobnet-home`.
 
 ## Notes
 
-- Lavish's UI is published on a free loopback port. Find it with `docker ps`, or
-  set `LAVISH_PORT` in `.env`.
+- Lavish's links work as printed: each session publishes the first free port
+  from 4387 on host loopback, under the same number inside the container.
 - Launch from a normal checkout. Linked host worktrees are rejected; create
   worktrees inside the container.
 - If the broker can't mint a token, its log is printed. The usual causes are the

@@ -65,6 +65,11 @@ teardown() {
 }
 trap teardown EXIT
 
+# First free loopback port from 4387 for Lavish (a connect that fails = free).
+for port in $(seq 4387 4486); do
+  if ! (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null; then export LAVISH_PORT="$port"; break; fi
+done
+
 tty=()
 [[ -t 0 && -t 1 ]] || tty=(-T)
 echo "bobnet: $REPO_KEY (project: $PROJECT)" >&2
