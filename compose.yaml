@@ -1,0 +1,101 @@
+# One compose project per repository; bin/bobnet sets WORKSPACE and the project
+# name (bobnet-owner--repo). Settings come from .env next to this file.
+#
+# Trust boundary: the bobnet container gives the agent full control of /work and nothing
+# else. The GitHub App key is a compose secret given only to token-broker,
+# which hands the agent a one-repo token that expires within the hour.
+# Subscription logins are saved by each CLI in the bobnet-home volume.
+
+services:
+  token-broker:
+    build:
+      context: docker
+      dockerfile: broker.Dockerfile
+    image: bobnet-broker:latest
+    user: "${UID:-1000}:${GID:-1000}"
+    init: true
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      HOME: /tmp
+      GITHUB_APP_ID: ${GITHUB_APP_ID:-}
+    secrets: [github_app_key]
+    volumes:
+      - ${WORKSPACE:?run through bin/bobnet, or set WORKSPACE}:/work:ro
+      - bobnet-run:/run/bobnet
+    networks: [broker]
+    healthcheck:
+      test: ["CMD", "test", "-s", "/run/bobnet/token"]
+      interval: 1s
+      timeout: 2s
+      retries: 60
+
+  bobnet:
+    build:
+      context: docker
+      dockerfile: bobnet.Dockerfile
+      args:
+        NPM_PACKAGES: ${BOBNET_NPM_PACKAGES:-}
+        USER_ID: ${UID:-1000}
+        GROUP_ID: ${GID:-1000}
+    image: bobnet:latest
+    user: "${UID:-1000}:${GID:-1000}"
+    init: true
+    working_dir: /work
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    depends_on:
+      token-broker:
+        condition: service_healthy
+    environment:
+      HOME: /home/bobnet
+      SHELL: /bin/bash
+      TERM: xterm-256color
+      HERDR_SOCKET_PATH: /tmp/bobnet-herdr.sock
+      BOBNET_NPM_EXTRAS: ${BOBNET_NPM_EXTRAS:-}
+      # Empty values are unset by the entrypoint.
+      GIT_AUTHOR_NAME: ${GIT_BOT_NAME:-}
+      GIT_COMMITTER_NAME: ${GIT_BOT_NAME:-}
+      GIT_AUTHOR_EMAIL: ${GIT_BOT_EMAIL:-}
+      GIT_COMMITTER_EMAIL: ${GIT_BOT_EMAIL:-}
+    # Empty LAVISH_PORT lets Docker pick a free loopback port per project.
+    ports:
+      - "127.0.0.1:${LAVISH_PORT:-}:4387"
+    volumes:
+      - ${WORKSPACE:?run through bin/bobnet, or set WORKSPACE}:/work
+      - home:/home/bobnet
+      - herdr:/home/bobnet/.config/herdr
+      - npm-extras:/opt/npm-extras
+      - ./skills:/home/bobnet/.agents/skills:ro
+      - ./harness:/run/bobnet-harness:ro
+      - bobnet-run:/run/bobnet:ro
+    networks: [bobnet]
+
+secrets:
+  github_app_key:
+    file: ${BOBNET_SECRETS_DIR:-${HOME}/.config/bobnet}/${GITHUB_APP_PEM:-github-app.pem}
+
+volumes:
+  # Per project (per repo). tmpfs: the token never touches disk; bin/bobnet
+  # removes it after each session.
+  bobnet-run:
+    driver_opts:
+      type: tmpfs
+      device: tmpfs
+      o: "uid=${UID:-1000},gid=${GID:-1000},mode=0700"
+  # Per project: Herdr layout for this repo.
+  herdr: {}
+  # Shared by every repo: CLI logins and harness settings, runtime extras.
+  # External so no single project owns them; bin/bobnet creates them.
+  home:
+    name: bobnet-home
+    external: true
+  npm-extras:
+    name: bobnet-npm-extras
+    external: true
+
+networks:
+  broker: {}
+  bobnet: {}

@@ -1,0 +1,76 @@
+#!/usr/bin/env bash
+# Thin wrapper: point compose at the current repo, run, then tear down.
+# Everything configurable lives in .env and compose.yaml.
+set -euo pipefail
+ROOT="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)"
+die() { echo "bobnet: $*" >&2; exit 1; }
+export UID GID="$(id -g)"
+compose() { docker compose --project-directory "$ROOT" -f "$ROOT/compose.yaml" -p "$PROJECT" "$@"; }
+
+[[ -f "$ROOT/.env" ]] || die "missing $ROOT/.env (copy .env.example)"
+
+case "${1:-}" in
+  build)
+    export WORKSPACE="$ROOT"; PROJECT=bobnet-build
+    exec docker compose --project-directory "$ROOT" -f "$ROOT/compose.yaml" -p "$PROJECT" build
+    ;;
+  update)
+    # 1. This project itself, when it is its own git checkout with an upstream.
+    #    Re-exec afterwards so the rest runs with the pulled version of this script.
+    if [[ "${2:-}" != --pulled && "$(git -C "$ROOT" rev-parse --show-toplevel 2>/dev/null)" == "$ROOT" ]] \
+       && git -C "$ROOT" rev-parse --abbrev-ref '@{upstream}' >/dev/null 2>&1; then
+      echo "bobnet: pulling project updates" >&2
+      git -C "$ROOT" pull --ff-only
+      exec "$0" update --pulled
+    fi
+    # 2. Images: newest base images, Herdr, and every BOBNET_NPM_PACKAGES entry.
+    export WORKSPACE="$ROOT"; PROJECT=bobnet-build
+    compose build --pull --no-cache
+    # 3. BOBNET_NPM_EXTRAS: reinstall at their newest versions on next start.
+    if docker volume inspect bobnet-npm-extras >/dev/null 2>&1; then
+      docker run --rm -v bobnet-npm-extras:/x --entrypoint rm bobnet:latest -f /x/.installed
+    fi
+    echo "bobnet: up to date" >&2
+    exit 0
+    ;;
+esac
+
+WORKSPACE="$(git rev-parse --show-toplevel 2>/dev/null)" || die "run inside a git repo"
+url="$(git -C "$WORKSPACE" remote get-url origin 2>/dev/null)" || die "no origin remote"
+[[ "$url" =~ github\.com[:/]([^/]+)/([^/]+)$ ]] || die "origin must be a github.com repository"
+REPO_KEY="${BASH_REMATCH[1]}--${BASH_REMATCH[2]%.git}"
+PROJECT="$(printf 'bobnet-%s' "$REPO_KEY" | tr '[:upper:]' '[:lower:]' | tr -c 'a-z0-9_-' '-')"
+export WORKSPACE
+
+# The agent gets full control of /work, so /work must never contain this
+# project (its .env) or the App key. Compose resolves the key path for us.
+key="$(compose config --format json | jq -r '.secrets.github_app_key.file')"
+[[ -r "$key" ]] || die "missing GitHub App key: $key (see BOBNET_SECRETS_DIR in .env)"
+ws="$(realpath "$WORKSPACE")"
+for guarded in "$ROOT" "$key"; do
+  guarded="$(realpath "$guarded")"
+  [[ "$guarded/" != "$ws/"* ]] || die "refusing to mount $ws: it contains $guarded"
+done
+
+docker volume create bobnet-home >/dev/null
+docker volume create bobnet-npm-extras >/dev/null
+
+teardown() {
+  # Leave the helpers up if another session for this repo is still running.
+  if [[ -z "$(docker ps -q --filter "label=com.docker.compose.project=$PROJECT" \
+                          --filter label=com.docker.compose.service=bobnet)" ]]; then
+    compose down --remove-orphans >/dev/null 2>&1 || true
+    docker volume rm -f "${PROJECT}_bobnet-run" >/dev/null 2>&1 || true
+  fi
+}
+trap teardown EXIT
+
+tty=()
+[[ -t 0 && -t 1 ]] || tty=(-T)
+echo "bobnet: $REPO_KEY (project: $PROJECT)" >&2
+status=0
+compose run --rm --service-ports "${tty[@]}" bobnet "$@" || status=$?
+if [[ "$(compose ps -a --format '{{.State}}' token-broker 2>/dev/null)" == exited ]]; then
+  compose logs --no-log-prefix token-broker >&2
+fi
+exit "$status"
