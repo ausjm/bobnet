@@ -13,6 +13,28 @@ bobnet herdr | pi | bash  # run inside the repo you're cd'd into
 bobnet bash -lc 'gh auth status'
 ```
 
+## Design intent
+
+Read this before changing bobnet. The details below may drift; these shouldn't.
+
+- **Purpose:** let agents run unattended with full permissions while the host
+  stays protected. The agent may do anything inside its container; the
+  container may touch nothing on the host except the one repo it was launched in.
+- **The GitHub App key never enters an agent's reach.** Only a helper container
+  holds it; agents get short-lived tokens limited to one repo. This is
+  non-negotiable: prefer dropping a feature over weakening it.
+- **bobnet is maintained from the host by its owner, never by agents or the
+  App.** Committing, pushing and creating its repo use the owner's own git/gh
+  login. bobnet refuses to open its own folder, so its `.env` stays unseen. To
+  let agents work on bobnet's code, use a separate clone that has no `.env` or
+  key in it.
+- **Stay within each provider's terms.** Subscription logins stay inside each
+  vendor's own unmodified CLI; nothing proxies or relocates them. Logins being
+  readable inside the container is an accepted trade-off.
+- **Simplicity first:** configuration is `compose.yaml` plus `.env`, tools are
+  npm packages listed in `.env`, and `bobnet update` refreshes everything in one
+  command. Prefer stock images and Compose features over custom code.
+
 ## What can reach what
 
 | Container | Holds | The agent can |
