@@ -1,10 +1,11 @@
-# One compose project per repository; bin/bobnet sets WORKSPACE and the project
-# name (bobnet-owner--repo). Settings come from .env next to this file.
+# One compose project per workspace; bin/bobnet sets WORKSPACE, the project name
+# and the mode. Settings come from .env next to this file.
 #
 # Trust boundary: the bobnet container gives the agent full control of /work and nothing
 # else. The GitHub App key is a compose secret given only to token-broker,
-# which hands the agent a one-repo token that expires within the hour.
-# Subscription logins are saved by each CLI in the bobnet-home volume.
+# which hands the agent tokens that expire within the hour: one per account the
+# App is installed on for the fleet, or one for a single repo in a checkout session.
+# Subscription logins are saved by each CLI in the mode's home volume.
 
 services:
   token-broker:
@@ -21,9 +22,10 @@ services:
     environment:
       HOME: /tmp
       GITHUB_APP_ID: ${GITHUB_APP_ID:-}
+      # Set by bin/bobnet: owner/repo for a checkout, empty for the fleet.
+      BOBNET_REPOSITORY: ${BOBNET_REPOSITORY:-}
     secrets: [github_app_key]
     volumes:
-      - ${WORKSPACE:?run through bin/bobnet, or set WORKSPACE}:/work:ro
       - bobnet-run:/run/bobnet
     networks: [broker]
     healthcheck:
@@ -80,19 +82,21 @@ secrets:
     file: ${BOBNET_SECRETS_DIR:-${HOME}/.config/bobnet}/${GITHUB_APP_PEM:-github-app.pem}
 
 volumes:
-  # Per project (per repo). tmpfs: the token never touches disk; bin/bobnet
+  # Per project. tmpfs: the token never touches disk; bin/bobnet
   # removes it after each session.
   bobnet-run:
     driver_opts:
       type: tmpfs
       device: tmpfs
       o: "uid=${UID:-1000},gid=${GID:-1000},mode=0700"
-  # Per project: Herdr layout for this repo.
+  # Per project: Herdr layout for this workspace.
   herdr: {}
-  # Shared by every repo: CLI logins and harness settings, runtime extras.
+  # Per mode, shared by its workspaces: CLI logins and harness settings.
+  # bobnet-home for checkouts, bobnet-fleet-home for the fleet, so the fleet
+  # never sees the logins you use in your checkouts. Runtime extras are shared.
   # External so no single project owns them; bin/bobnet creates them.
   home:
-    name: bobnet-home
+    name: ${BOBNET_HOME_VOLUME:-bobnet-home}
     external: true
   npm-extras:
     name: bobnet-npm-extras

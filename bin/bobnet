@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
-# Thin wrapper: point compose at the current repo, run, then tear down.
+# Thin wrapper: pick the workspace, point compose at it, run, then tear down.
 # Everything configurable lives in .env and compose.yaml.
+#
+#   bobnet herdr | pi        the fleet (BOBNET_FLEET), from any directory
+#   bobnet claude | bash ...   anything else: the checkout (or folder) you're in
+#   bobnet --fleet <cmd>       any command in the fleet
 set -euo pipefail
 ROOT="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)"
 die() { echo "bobnet: $*" >&2; exit 1; }
@@ -8,6 +12,17 @@ export UID GID="$(id -g)"
 compose() { docker compose --project-directory "$ROOT" -f "$ROOT/compose.yaml" -p "$PROJECT" "$@"; }
 
 [[ -f "$ROOT/.env" ]] || die "missing $ROOT/.env (copy .env.example)"
+
+# KEY from the environment, else from .env; quotes stripped, ~ and $HOME expanded.
+env_get() {
+  local v="${!1-}"
+  if [[ -z "$v" ]]; then
+    v="$(sed -n "s/^$1=//p" "$ROOT/.env" | tail -n 1)"
+    v="${v%\"}"; v="${v#\"}"; v="${v%\'}"; v="${v#\'}"
+  fi
+  v="${v/#\~/$HOME}"; v="${v//\$\{HOME\}/$HOME}"; v="${v//\$HOME/$HOME}"
+  printf %s "$v"
+}
 
 case "${1:-}" in
   build)
@@ -35,28 +50,63 @@ case "${1:-}" in
     ;;
 esac
 
-WORKSPACE="$(git rev-parse --show-toplevel 2>/dev/null)" || die "run inside a git repo"
-url="$(git -C "$WORKSPACE" remote get-url origin 2>/dev/null)" || die "no origin remote"
-[[ "$url" =~ github\.com[:/]([^/]+)/([^/]+)$ ]] || die "origin must be a github.com repository"
-REPO_KEY="${BASH_REMATCH[1]}--${BASH_REMATCH[2]%.git}"
-PROJECT="$(printf 'bobnet-%s' "$REPO_KEY" | tr '[:upper:]' '[:lower:]' | tr -c 'a-z0-9_-' '-')"
+# Two modes, each with its own home volume so logins never cross between them:
+#   fleet  BOBNET_FLEET (a firstmate home); a token per account the App is installed on.
+#   here   this checkout; token covers its github.com origin only, or no token.
+# firstmate's commands (herdr, pi) run in the fleet; everything else runs here.
+export BOBNET_REPOSITORY=""
+case "${1:-}" in
+  --fleet) shift; MODE=fleet ;;
+  herdr|pi) MODE=fleet ;;
+  *) MODE=here ;;
+esac
+if [[ "$MODE" == here ]]; then
+  # Inside a checkout, mount its top level so git works; elsewhere, the folder
+  # itself, unless it holds checkouts: a folder of repos is never mounted whole.
+  if ! WORKSPACE="$(git rev-parse --show-toplevel 2>/dev/null)"; then
+    WORKSPACE="$PWD"
+    nested="$(find "$WORKSPACE" -mindepth 2 -maxdepth 3 -name .git -print -quit 2>/dev/null)"
+    [[ -z "$nested" ]] || die "refusing to mount $WORKSPACE: it holds checkouts (${nested%/.git}); cd into one"
+  fi
+  # A linked worktree's .git file points outside the mount, so git would break inside.
+  [[ ! -f "$WORKSPACE/.git" ]] || die "launch from a normal checkout; create worktrees inside the container"
+  url="$(git -C "$WORKSPACE" remote get-url origin 2>/dev/null || true)"
+  if [[ "$url" =~ ^(https://github\.com/|git@github\.com:|ssh://git@github\.com/)([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)$ ]]; then
+    BOBNET_REPOSITORY="${BASH_REMATCH[2]}/${BASH_REMATCH[3]%.git}"
+    LABEL="$BOBNET_REPOSITORY"
+    PROJECT="bobnet-${BOBNET_REPOSITORY/\//--}"
+  else
+    LABEL="$WORKSPACE (no github.com origin: no GitHub token)"
+    PROJECT="bobnet-$(basename "$WORKSPACE")-$(printf %s "$WORKSPACE" | sha256sum | cut -c1-8)"
+  fi
+  export BOBNET_HOME_VOLUME=bobnet-home
+else
+  WORKSPACE="$(env_get BOBNET_FLEET)"
+  [[ -n "$WORKSPACE" ]] || die "set BOBNET_FLEET in .env"
+  [[ -d "$WORKSPACE" ]] || die "BOBNET_FLEET is not a directory: $WORKSPACE"
+  LABEL="fleet $WORKSPACE"
+  PROJECT="bobnet-fleet-$(basename "$WORKSPACE")"
+  export BOBNET_HOME_VOLUME=bobnet-fleet-home
+fi
+PROJECT="$(printf %s "$PROJECT" | tr '[:upper:]' '[:lower:]' | tr -c 'a-z0-9_-' '-')"
 export WORKSPACE
 
 # The agent gets full control of /work, so /work must never contain this
-# project (its .env) or the App key. Compose resolves the key path for us.
+# project (its .env), the App key, or your SSH keys. Compose resolves the key path.
 key="$(compose config --format json | jq -r '.secrets.github_app_key.file')"
 [[ -r "$key" ]] || die "missing GitHub App key: $key (see BOBNET_SECRETS_DIR in .env)"
 ws="$(realpath "$WORKSPACE")"
-for guarded in "$ROOT" "$key"; do
+for guarded in "$ROOT" "$key" "$HOME/.ssh"; do
+  [[ -e "$guarded" ]] || continue
   guarded="$(realpath "$guarded")"
   [[ "$guarded/" != "$ws/"* ]] || die "refusing to mount $ws: it contains $guarded"
 done
 
-docker volume create bobnet-home >/dev/null
+docker volume create "$BOBNET_HOME_VOLUME" >/dev/null
 docker volume create bobnet-npm-extras >/dev/null
 
 teardown() {
-  # Leave the helpers up if another session for this repo is still running.
+  # Leave the helpers up if another session for this workspace is still running.
   if [[ -z "$(docker ps -q --filter "label=com.docker.compose.project=$PROJECT" \
                           --filter label=com.docker.compose.service=bobnet)" ]]; then
     compose down --remove-orphans >/dev/null 2>&1 || true
@@ -70,11 +120,13 @@ for port in $(seq 4387 4486); do
   if ! (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null; then export LAVISH_PORT="$port"; break; fi
 done
 
-tty=()
-[[ -t 0 && -t 1 ]] || tty=(-T)
-echo "bobnet: $REPO_KEY (project: $PROJECT)" >&2
+run=(--rm --service-ports)
+[[ -t 0 && -t 1 ]] || run+=(-T)
+# Without a GitHub repo to scope a token to, skip the broker entirely.
+[[ "$MODE" == fleet || -n "$BOBNET_REPOSITORY" ]] || run+=(--no-deps)
+echo "bobnet: $LABEL (project: $PROJECT)" >&2
 status=0
-compose run --rm --service-ports "${tty[@]}" bobnet "$@" || status=$?
+compose run "${run[@]}" bobnet "$@" || status=$?
 if [[ "$(compose ps -a --format '{{.State}}' token-broker 2>/dev/null)" == exited ]]; then
   compose logs --no-log-prefix token-broker >&2
 fi

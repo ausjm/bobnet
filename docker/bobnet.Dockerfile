@@ -8,7 +8,7 @@ ARG GROUP_ID=1000
 
 # --- base tooling + the gh CLI from GitHub's own apt repo ---------------------
 RUN apt-get update && apt-get install -y --no-install-recommends \
-      git jq ripgrep curl openssl ca-certificates ncurses-term procps util-linux \
+      git jq ripgrep curl openssl ca-certificates ncurses-term procps util-linux tmux \
     && curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg \
        -o /usr/share/keyrings/githubcli-archive-keyring.gpg \
     && echo "deb [signed-by=/usr/share/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main" \
@@ -27,16 +27,34 @@ RUN case "$(dpkg --print-architecture)" in \
  && chmod 755 /usr/local/bin/herdr \
  && herdr --version
 
-# --- live token for gh and git ------------------------------------------------
-# Installation tokens expire after an hour but sessions outlive that, so both
-# re-read /run/bobnet/token (kept fresh by token-broker) on every invocation.
-# The token is already scoped to one repo, so the helper needs no path check.
-RUN mv /usr/bin/gh /usr/bin/gh-real \
- && printf '#!/bin/sh\nset -e\nGH_TOKEN="$(cat /run/bobnet/token)"\nexport GH_TOKEN\nexec /usr/bin/gh-real "$@"\n' \
-      > /usr/bin/gh \
- && chmod 755 /usr/bin/gh \
- && git config --system credential."https://github.com".helper \
-      '!f() { if [ "$1" = get ]; then printf "username=x-access-token\npassword=%s\n" "$(cat /run/bobnet/token)"; fi; }; f' \
+# firstmate's native tools: treehouse (worktrees) and no-mistakes (delivery),
+# latest releases resolved only during image builds, like Herdr.
+RUN arch="$(dpkg --print-architecture)" \
+ && for tool in treehouse no-mistakes; do \
+      tag="$(curl -fsSLI -o /dev/null -w '%{url_effective}' "https://github.com/kunchenguid/$tool/releases/latest")" \
+      && tag="${tag##*/}" \
+      && case "$tool" in \
+           treehouse) file="treehouse-v${tag#v}-linux-$arch.tar.gz" ;; \
+           no-mistakes) file="no-mistakes-$tag-linux-$arch.tar.gz" ;; \
+         esac \
+      && curl -fsSL --retry 3 "https://github.com/kunchenguid/$tool/releases/download/$tag/$file" \
+         | tar xz -C /usr/local/bin "$tool" \
+      && chmod 755 "/usr/local/bin/$tool" || exit 1; \
+    done \
+ && treehouse --version && no-mistakes --version
+
+# --- live tokens for gh and git -----------------------------------------------
+# token-broker keeps one token per account in /run/bobnet/tokens. Installation
+# tokens expire after an hour but sessions outlive that, so both re-read the
+# right one (by the repo's owner) on every invocation. A session without
+# tokens has no GitHub access.
+RUN mv /usr/bin/gh /usr/bin/gh-real
+COPY bobnet-token.sh /usr/local/bin/bobnet-token
+COPY git-credential.sh /usr/local/bin/bobnet-git-credential
+COPY gh-wrapper.sh /usr/bin/gh
+RUN chmod 755 /usr/local/bin/bobnet-token /usr/local/bin/bobnet-git-credential /usr/bin/gh \
+ && git config --system credential."https://github.com".helper /usr/local/bin/bobnet-git-credential \
+ && git config --system credential."https://github.com".useHttpPath true \
  && git config --system url."https://github.com/".insteadOf git@github.com: \
  && git config --system --add url."https://github.com/".insteadOf ssh://git@github.com/ \
  && git config --system --add safe.directory /work
