@@ -21,6 +21,9 @@ Agents can do anything inside the container.
 The container touches only the folder it mounts.
 Secrets never live in the mounted folder.
 bobnet never mounts itself, its .env, the App key or ~/.ssh.
+All AI harness work runs inside bobnet.
+A harness started on the host is outside the box, and bobnet cannot protect anything from it.
+bobnet's .env holds no secrets; the App key lives outside this repo.
 
 ## The App key never comes within reach
 Only token-broker holds the key.
