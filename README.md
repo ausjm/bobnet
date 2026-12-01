@@ -91,6 +91,18 @@ firstmate finds Herdr. It clones the projects that you name into
 treehouse worktree. All of this occurs inside the container. bobnet does not
 mount your own checkouts. firstmate uses its own clones.
 
+To give firstmate a repository, tell firstmate its GitHub name. For example:
+
+> Add `ausjm/foo`.
+
+firstmate clones the repository from GitHub. Crewmates push branches and open
+pull requests with the tokens of the broker. You merge the pull requests on
+GitHub. Then you pull the changes into your own checkout.
+
+A repository that is only on your computer cannot go into the fleet, because
+the fleet cannot see your checkouts. First, push the repository to a private
+GitHub repository. Then give it to firstmate.
+
 If you type `bobnet pi` directly, the container starts a Herdr server for Pi. If
 there is no Herdr workspace, the container makes one at `/work` with the label
 `bobnet`.
@@ -173,6 +185,9 @@ bobnet does not give protection against these risks:
   worktree of a different crewmate.
 - In checkout mode, an agent can read all files in the checkout. This includes
   files that git ignores, for example `.env`.
+- Agents can change files that run on the host later, for example git hooks,
+  `.git/config`, `package.json` scripts and `Makefile`. If you run the code of
+  an agent on the host, you trust that code. Run and test agent code in bobnet.
 
 CAUTION: DO NOT KEEP PRODUCTION SECRETS IN A `.env` FILE IN A CHECKOUT. USE
 DEVELOPMENT KEYS OR KEYS WITH A LIMITED SCOPE. IF AN AGENT CAN READ A FILE, IT
