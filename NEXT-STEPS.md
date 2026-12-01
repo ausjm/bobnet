@@ -1,7 +1,7 @@
 # Next steps: pick up here
 
-Last session: 2026-11-30. Run everything on the host with your own git login,
-not inside a bobnet session (Design Rule #4).
+Last session: 2026-11-30. Do maintenance on the host with your own git login,
+by hand. All AI harness work runs inside bobnet (VISION.md, Design Rule #4).
 
 ## Where things stand
 
@@ -30,14 +30,33 @@ git push
 
 Decide whether `TESTING.md` is still useful or should be deleted.
 
-## 2. Check .env
+## 2. Check .env (by hand, on the host, no AI harness)
+
+All AI harness work runs inside bobnet, and no harness inside bobnet can see
+this file, so you do this step yourself.
 
 - `BOBNET_FLEET=/home/tex/src/firstmate` (absolute path; Compose does not
   expand `~`)
 - `GITHUB_APP_ID`, `GIT_BOT_NAME`, `GIT_BOT_EMAIL`
+- `GITHUB_APP_PEM=bobnet-gh-app.pem` (the key in `~/.config/bobnet` has this
+  name, not the default `github-app.pem`)
 - `BOBNET_NPM_PACKAGES` includes `gh-axi lavish-axi tasks-axi quota-axi` and
   `ccstatusline`
 - Remove `BOBNET_SRC` if you added it; it no longer exists.
+- No secrets: no tokens, passwords or keys in `.env`.
+
+This check prints OK or FIX for each item, never the values:
+
+```bash
+cd ~/src/personal/bobnet && f=.env
+get(){ sed -n "s/^$1=//p" $f | tail -1 | tr -d "\"'"; }
+v=$(get BOBNET_FLEET); [[ "$v" == /* && -d "$v" ]] && echo "OK   BOBNET_FLEET" || echo "FIX  BOBNET_FLEET (absolute path to your firstmate clone)"
+for k in GITHUB_APP_ID GIT_BOT_NAME GIT_BOT_EMAIL; do [[ -n "$(get $k)" ]] && echo "OK   $k" || echo "FIX  $k is empty"; done
+[[ -r ~/.config/bobnet/$(get GITHUB_APP_PEM) && -n "$(get GITHUB_APP_PEM)" ]] && echo "OK   GITHUB_APP_PEM" || echo "FIX  GITHUB_APP_PEM (set to bobnet-gh-app.pem)"
+p=$(get BOBNET_NPM_PACKAGES); for pk in gh-axi lavish-axi tasks-axi quota-axi ccstatusline; do [[ " $p " == *" $pk"[@\ ]* ]] && echo "OK   $pk" || echo "FIX  add $pk to BOBNET_NPM_PACKAGES"; done
+grep -q '^BOBNET_SRC=' $f && echo "FIX  remove BOBNET_SRC" || echo "OK   no BOBNET_SRC"
+grep -qiE '^[A-Z_]*(TOKEN|SECRET|PASSWORD|_KEY)=.+' $f && echo "FIX  a secret-looking value is in .env; move it out" || echo "OK   no secret-looking values"
+```
 
 ## 3. Build
 
